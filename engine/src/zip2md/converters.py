@@ -906,7 +906,10 @@ def convert_text(path: Path, ctx: Context) -> Converted:
         return Converted(mdutil.fence(text, "json"), "JSON", "teks", details)
 
     if ext in (".md", ".markdown"):
-        m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+        # Windows line endings first, or the front matter below goes unnoticed and
+        # its "key: value" line turns into a heading over the closing "---"
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        m = re.match(r"^---[ \t]*\n(.*?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)", text, re.S)
         if m:  # keep YAML front matter of the source, but as a code block
             text = mdutil.fence(m.group(1), "yaml") + "\n\n" + text[m.end():]
         return Converted(text, "Markdown", "teks", details)

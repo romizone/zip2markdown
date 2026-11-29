@@ -198,17 +198,39 @@ final class ConverterModel: ObservableObject {
         // (never into the app's cache folder, which is emptied).
         let dir = inputs.first { !PastedStore.contains($0) }?.deletingLastPathComponent()
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        // Converting "catatan.md" must never overwrite "catatan.md" itself.
-        // Compared without letter case: APFS volumes usually ignore it.
+        // Converting "catatan.md" must never overwrite "catatan.md" itself, nor the user's
+        // own "laporan.md" when converting "laporan.txt". Only an earlier result of this
+        // app may be replaced. Compared without letter case: APFS volumes usually ignore it.
         let taken = Set(inputs.map { $0.standardizedFileURL.path.lowercased() })
+        func isTaken(_ url: URL) -> Bool {
+            if taken.contains(url.standardizedFileURL.path.lowercased()) { return true }
+            let exists = (try? url.checkResourceIsReachable()) ?? false
+            return exists && !madeByZip2Markdown(url)
+        }
         var candidate = dir.appendingPathComponent(name + ".md")
         var n = 1
-        while taken.contains(candidate.standardizedFileURL.path.lowercased()) {
+        while isTaken(candidate) {
             n += 1
             let suffix = n == 2 ? " (Markdown)" : " (Markdown \(n - 1))"
             candidate = dir.appendingPathComponent(name + suffix + ".md")
         }
         return candidate
+    }
+
+    /// True for a Markdown file this app wrote earlier: its YAML front matter names
+    /// Zip2Markdown as generator (same rule as `made_by_zip2markdown` in the engine).
+    static func madeByZip2Markdown(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 1 << 20) else { return false }
+        let lines = String(decoding: data, as: UTF8.self)
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)   // "\r\n" too
+        guard lines.first == "---" else { return false }
+        for line in lines.dropFirst() {
+            if line == "---" { break }
+            if line.hasPrefix("generator: \"Zip2Markdown ") { return true }
+        }
+        return false
     }
 
     func chooseInputs() {
@@ -236,7 +258,9 @@ final class ConverterModel: ObservableObject {
     // MARK: Conversion
 
     func start() {
-        guard !inputs.isEmpty, let output, !isRunning else { return }
+        guard !inputs.isEmpty, !isRunning else { return }
+        refreshOutput()         // a file may have appeared at the default name since it was picked
+        guard let output else { return }
         phase = .running
         cancelled = false
         stage = "Menyiapkan…"

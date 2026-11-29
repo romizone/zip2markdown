@@ -228,6 +228,8 @@ def assemble(title: str, items: list[Item], skipped: list[Skipped], opts: Option
         "title": title,
         "source": [opts.name_of(p) for p in opts.inputs] if len(opts.inputs) > 1 else opts.name_of(opts.inputs[0]),
         "generated": now.isoformat(timespec="seconds"),
+        # this line marks the file as ours: paths.made_by_zip2markdown (and the app)
+        # only ever overwrite a file that carries it
         "generator": f"Zip2Markdown {__version__} (markitdown {mid_ver}; OCR: {ocr_name or 'tidak ada'})",
         "ocr_languages": ",".join(opts.langs),
         **stats,
@@ -256,7 +258,7 @@ def assemble(title: str, items: list[Item], skipped: list[Skipped], opts: Option
     for n, it in enumerate(ok, 1):
         r = it.result
         tag = " · OCR" if r.ocr_used else ""
-        out.append(f"{n}. [{it.src.display}](#file-{n}) — {r.kind}{tag}")
+        out.append(f"{n}. [{mdutil.escape_inline(it.src.display)}](#file-{n}) — {r.kind}{tag}")
     if failed or unsupported or skipped:
         out.append(f"{len(ok) + 1}. [Laporan pemrosesan](#laporan-pemrosesan)")
     out.append("")
@@ -272,7 +274,7 @@ def assemble(title: str, items: list[Item], skipped: list[Skipped], opts: Option
         body = mdutil.close_fences(mdutil.normalize(mdutil.demote_headings(r.markdown, 2)))
         if not body.strip():
             body = "*(Tidak ada teks yang dapat diekstrak dari file ini.)*"
-        out += ["---", "", f'<a id="file-{n}"></a>', "", f"## {n}. {it.src.display}", "",
+        out += ["---", "", f'<a id="file-{n}"></a>', "", f"## {n}. {mdutil.escape_inline(it.src.display)}", "",
                 "> " + " · ".join(meta)]
         for w in r.warnings:
             out.append(f">\n> ⚠️ {w}")

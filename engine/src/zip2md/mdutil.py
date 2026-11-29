@@ -65,23 +65,57 @@ def normalize(md: str) -> str:
     return "\n".join(out).strip()
 
 
+_SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+_THEMATIC = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")    # ---, ***, ___
+# lines that start a block of their own: a "---" under them is a rule, not a heading
+_BLOCK_START = re.compile(r"^(?: {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)| {0,3}[>|<]|\s*\|)")
+_INDENTED = re.compile(r"^(?:    |\t)")      # code block — but only where no paragraph is open
+
+
 def demote_headings(md: str, by: int) -> str:
-    """Shift ATX headings down by ``by`` levels so every source document sits
-    neatly under its own section. Levels beyond H6 become bold paragraphs."""
+    """Shift headings down by ``by`` levels so every source document sits
+    neatly under its own section. Levels beyond H6 become bold paragraphs.
+
+    Both heading styles are handled: ATX (``# Judul``) and setext (a paragraph
+    underlined with ``===`` or ``---``). Setext headings come from Markdown inputs;
+    left alone they would stay H1/H2 in the middle of the merged document. They are
+    rewritten as ATX headings at the demoted level."""
     if by <= 0:
         return md
+
+    def heading(level: int, text: str) -> str:
+        return ("#" * level + " " + text) if level <= 6 else f"**{text}**"
+
     out: list[str] = []
     fences = Fences()
+    para_start: int | None = None   # where the current plain paragraph begins in ``out``
+    in_container = False            # inside a list item / quote / table until a blank line
     for line in md.split("\n"):
-        m = None if fences.feed(line) else _ATX.match(line)
-        if m:
-            level = len(m.group(2)) + by
-            text = m.group(4).strip().rstrip("#").strip()
-            if not text:
-                continue
-            out.append(("#" * level + " " + text) if level <= 6 else f"**{text}**")
-        else:
+        if fences.feed(line):
             out.append(line)
+            para_start, in_container = None, False
+            continue
+        m = _ATX.match(line)
+        if m:
+            text = m.group(4).strip().rstrip("#").strip()
+            if text:
+                out.append(heading(len(m.group(2)) + by, text))
+            para_start = None
+            continue
+        s = _SETEXT.match(line)
+        if s and para_start is not None:
+            text = " ".join(l.strip() for l in out[para_start:])
+            del out[para_start:]
+            out.append(heading((1 if s.group(1)[0] == "=" else 2) + by, text))
+            para_start = None
+            continue
+        if not line.strip() or _THEMATIC.match(line):
+            para_start, in_container = None, False
+        elif _BLOCK_START.match(line) or (para_start is None and _INDENTED.match(line)):
+            para_start, in_container = None, True
+        elif para_start is None and not in_container:
+            para_start = len(out)
+        out.append(line)
     return "\n".join(out)
 
 
@@ -161,6 +195,16 @@ def escape_html_like_md(md: str) -> str:
         parts.append(_TAG_LIKE_TEXT.sub(r"\\<", line[last:]))
         out.append("".join(parts))
     return "\n".join(out)
+
+
+_INLINE_SPECIAL = re.compile(r"[\\`*\[\]<>]|(?<![^\W_])_|_(?![^\W_])")
+
+
+def escape_inline(text: str) -> str:
+    """A file name as literal text inside a heading or link label: "draf*final*.docx"
+    must not turn italic, "[lama].pdf" must not break the link. Underscores inside a
+    word ("laporan_akhir") can't start emphasis and are left as they are."""
+    return _INLINE_SPECIAL.sub(lambda m: "\\" + m.group(0), text)
 
 
 def fence(text: str, lang: str = "") -> str:

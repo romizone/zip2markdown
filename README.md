@@ -39,7 +39,7 @@ Fiturnya sama, dengan dua perbedaan karena macOS 13 tidak punya API OCR terbaru.
 
 **Teks tempelan.** Selain file, teks juga bisa ikut digabung: tekan **⌘V** di jendela (atau klik **Tempel**) untuk menambahkan isi clipboard, atau klik **Tulis Teks…** untuk mengetik/menempel teks dan memberinya judul. Teks yang disalin dari Word, Pages, atau halaman web tetap membawa judul, daftar, dan tabelnya; teks biasa tetap teks biasa (centang *sudah berformat Markdown* bila isinya Markdown). Setiap teks menjadi satu bagian `##` dengan judulnya sendiri, di posisinya dalam daftar input, dan bisa diubah lewat ikon pensil. Kalau inputnya hanya teks tempelan, hasilnya disimpan di folder Dokumen.
 
-Input `.md` tidak pernah tertimpa oleh hasilnya sendiri: hasil untuk `catatan.md` disimpan sebagai `catatan (Markdown).md`.
+**Tidak ada file Anda yang tertimpa.** Hasil hanya menggantikan file `.md` yang dulu dibuat Zip2Markdown sendiri (dikenali dari baris `generator: "Zip2Markdown …"` di front matter-nya), sehingga konversi ulang memperbarui hasil yang sama. Jika nama itu dipakai file lain — `laporan.md` milik Anda saat mengonversi `laporan.txt`, atau input `catatan.md` itu sendiri — hasilnya disimpan sebagai `laporan (Markdown).md`. Nama yang dipilih sendiri lewat **Ubah…** (atau `-o` di CLI) dipakai apa adanya.
 
 **Banyak input sekaligus.** Beberapa ZIP, folder, dan file lepas (PDF, Word, Excel, gambar, …) bisa dimasukkan bersamaan — tarik semuanya sekaligus, tarik lagi untuk menambah, atau pilih beberapa di dialog (⌘-klik). Semuanya digabung menjadi satu Markdown (`Gabungan dokumen.md`), berurutan sesuai daftar input; isi tiap ZIP diberi awalan nama ZIP-nya (`arsip.zip › folder/file.pdf`). Satu ZIP yang rusak tidak menggagalkan input lain — ia hanya dicatat di *Laporan pemrosesan*.
 
@@ -74,7 +74,7 @@ File tanpa ekstensi (atau berekstensi tak dikenal) dikenali dari isinya: PDF, ga
 - **Front matter YAML** (judul, sumber, waktu, versi alat, bahasa OCR, statistik) agar mudah diproses mesin/LLM.
 - **Daftar isi** dengan anchor eksplisit (`<a id="file-N">`) yang stabil di semua renderer.
 - **Satu bagian `##` per file**, dengan baris metadata (jenis, ukuran, halaman, metode, keyakinan OCR).
-- **Hierarki judul konsisten**: judul di dalam dokumen digeser 2 level (H1 → H3) agar tidak bertabrakan dengan struktur utama. Level di atas H6 diubah jadi teks tebal.
+- **Hierarki judul konsisten**: judul di dalam dokumen digeser 2 level (H1 → H3) agar tidak bertabrakan dengan struktur utama — termasuk judul bergaris bawah `===`/`---` (setext) dari input Markdown. Level di atas H6 diubah jadi teks tebal. Nama file di daftar isi dan judul bagian di-escape, jadi `draf*final*.docx` tidak berubah miring.
 - **Batas halaman PDF** ditandai `<!-- Halaman N -->`. Halaman hasil OCR diberi label `<!-- Halaman N · OCR (98%) -->`.
 - **Tabel** tetap tabel Markdown, termasuk tabel dari hasil scan. Kolom/baris kosong dibuang, dan header kosong dari Word dinaikkan.
 - **Normalisasi**: Unicode NFC, akhir baris LF, karakter kontrol & spasi di akhir baris dihapus, baris kosong berlebih dirapatkan.
@@ -89,7 +89,7 @@ File tanpa ekstensi (atau berekstensi tak dikenal) dikenali dari isinya: PDF, ga
 
 Diukur dengan `scripts/bench.py` (22 kasus dengan teks acuan + 12 file `.doc`, di MacBook M3 8 GB):
 
-| | Versi awal | 1.0 | 1.1 (sekarang) |
+| | Versi awal | 1.0 | 1.1 (pengukuran terakhir) |
 |---|---|---|---|
 | Kata terbaca benar (rata-rata) | 97,1% | 99,5% | **99,7%** |
 | Urutan baca benar (rata-rata) | 78,3% | 99,5% | **99,7%** |
@@ -178,6 +178,7 @@ cd engine && uv sync                                   # dependensi Python
 cd app && swift build -c release                       # GUI + ocr-helper
 engine/.venv/bin/python scripts/make_samples.py /tmp/x # ZIP uji
 scripts/zip2md /tmp/x/sampel.zip                       # tes mesin
+PYTHONPATH=engine/src python3 -m unittest discover -s engine/tests   # tes unit (tanpa venv)
 swift run --package-path app Zip2MarkdownApp           # GUI mode dev
 ```
 

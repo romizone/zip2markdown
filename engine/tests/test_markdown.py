@@ -1,0 +1,145 @@
+"""Unit tests that need only the standard library:
+
+    PYTHONPATH=engine/src python3 -m unittest discover -s engine/tests
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from zip2md import mdutil
+from zip2md.converters import Context, convert_text
+from zip2md.paths import free_output, made_by_zip2markdown
+
+
+class DemoteHeadings(unittest.TestCase):
+    def demote(self, md: str) -> str:
+        return mdutil.demote_headings(md, 2)
+
+    def test_atx(self):
+        self.assertEqual(self.demote("# A\n\n## B ##"), "### A\n\n#### B")
+
+    def test_setext_h1_and_h2(self):
+        md = "Judul Besar\n===========\n\nisi\n\nSub\n---\n"
+        self.assertEqual(self.demote(md), "### Judul Besar\n\nisi\n\n#### Sub\n")
+
+    def test_setext_multi_line_paragraph(self):
+        self.assertEqual(self.demote("Baris satu\nbaris dua\n==="), "### Baris satu baris dua")
+
+    def test_rule_after_blank_line_is_not_a_heading(self):
+        md = "Paragraf\n\n---\n\nLain"
+        self.assertEqual(self.demote(md), md)
+
+    def test_rule_then_setext(self):
+        self.assertEqual(self.demote("---\nJudul\n---"), "---\n#### Judul")
+
+    def test_rule_under_list_item_stays_a_rule(self):
+        for md in ("- butir\n---", "1. butir\nlanjutan\n---", "> kutipan\n---",
+                   "| a | b |\n---", "Teks\n- butir\n---"):
+            self.assertEqual(self.demote(md), md, md)
+
+    def test_underline_inside_code_fence_untouched(self):
+        md = "```\nJudul\n===\n```"
+        self.assertEqual(self.demote(md), md)
+
+    def test_beyond_h6_becomes_bold(self):
+        self.assertEqual(mdutil.demote_headings("Judul\n---", 5), "**Judul**")
+
+
+class EscapeInline(unittest.TestCase):
+    def test_specials(self):
+        self.assertEqual(mdutil.escape_inline("draf*final*[2].docx"), r"draf\*final\*\[2\].docx")
+        self.assertEqual(mdutil.escape_inline("<isi>.txt"), r"\<isi\>.txt")
+
+    def test_underscores(self):
+        self.assertEqual(mdutil.escape_inline("laporan_akhir.pdf"), "laporan_akhir.pdf")
+        self.assertEqual(mdutil.escape_inline("_draf_.pdf"), r"\_draf\_.pdf")
+
+
+class MarkdownInput(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.dir.name)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def convert(self, data: bytes) -> str:
+        p = self.tmp / "catatan.md"
+        p.write_bytes(data)
+        return convert_text(p, Context(ocr=None, tmp=self.tmp)).markdown
+
+    def test_front_matter_lf(self):
+        md = self.convert(b"---\ntitle: Catatan\n---\nIsi\n")
+        self.assertTrue(md.startswith("```yaml\ntitle: Catatan\n```"), md)
+
+    def test_front_matter_crlf(self):
+        md = self.convert(b"---\r\ntitle: Catatan\r\n---\r\nJudul\r\n=====\r\n")
+        self.assertTrue(md.startswith("```yaml\ntitle: Catatan\n```"), md)
+        self.assertNotIn("\r", md)
+        self.assertEqual(mdutil.demote_headings(md, 2).split("\n\n")[-1].strip(), "### Judul")
+
+    def test_front_matter_at_end_of_file(self):
+        md = self.convert(b"---\ntitle: x\n---")
+        self.assertEqual(md.strip(), "```yaml\ntitle: x\n```")
+
+
+class FreeOutput(unittest.TestCase):
+    OURS = '---\ntitle: "x"\ngenerator: "Zip2Markdown 1.3.0 (markitdown 0.1.9; OCR: Apple Vision)"\n---\n\n# x\n'
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.dir.name)
+        self.src = self.tmp / "laporan.txt"
+        self.src.write_text("isi")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_free_name_is_kept(self):
+        self.assertEqual(free_output(self.tmp / "laporan.md", [self.src]), self.tmp / "laporan.md")
+
+    def test_users_own_file_is_never_overwritten(self):
+        (self.tmp / "laporan.md").write_text("catatan pribadi")
+        out = free_output(self.tmp / "laporan.md", [self.src])
+        self.assertEqual(out, self.tmp / "laporan (Markdown).md")
+
+    def test_earlier_result_is_replaced(self):
+        (self.tmp / "laporan.md").write_text(self.OURS)
+        self.assertTrue(made_by_zip2markdown(self.tmp / "laporan.md"))
+        self.assertEqual(free_output(self.tmp / "laporan.md", [self.src]), self.tmp / "laporan.md")
+
+    def test_earlier_result_under_second_name_is_reused(self):
+        (self.tmp / "laporan.md").write_text("catatan pribadi")
+        (self.tmp / "laporan (Markdown).md").write_text(self.OURS)
+        out = free_output(self.tmp / "laporan.md", [self.src])
+        self.assertEqual(out, self.tmp / "laporan (Markdown).md")
+
+    def test_input_itself_is_never_overwritten(self):
+        md = self.tmp / "catatan.md"
+        md.write_text(self.OURS)            # even a file we made, when it is the input
+        self.assertEqual(free_output(md, [md]), self.tmp / "catatan (Markdown).md")
+
+    def test_real_result_is_recognised(self):
+        """The front matter ``assemble`` writes must carry the mark ``free_output`` looks
+        for, or every new conversion would land in another "(Markdown n)" copy."""
+        from zip2md.archive import SourceFile
+        from zip2md.converters import Converted
+        from zip2md.pipeline import Item, Options, assemble
+        item = Item(SourceFile(self.src, "draf*[1].txt", 3), Converted("isi", "Teks", "teks"))
+        opts = Options(inputs=[self.src], output=self.tmp / "laporan.md")
+        md, _ = assemble("laporan", [item], [], opts, None)
+        (self.tmp / "laporan.md").write_text(md, encoding="utf-8")
+        self.assertTrue(made_by_zip2markdown(self.tmp / "laporan.md"))
+        self.assertIn(r"## 1. draf\*\[1\].txt", md)
+        self.assertIn(r"[draf\*\[1\].txt](#file-1)", md)
+
+    def test_generator_outside_front_matter_does_not_count(self):
+        (self.tmp / "laporan.md").write_text('# Judul\n\ngenerator: "Zip2Markdown 1.3.0"\n')
+        self.assertFalse(made_by_zip2markdown(self.tmp / "laporan.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()
