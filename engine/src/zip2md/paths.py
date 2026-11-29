@@ -38,6 +38,32 @@ def made_by_zip2markdown(path: Path) -> bool:
     return False
 
 
+def input_size(path: Path) -> int:
+    """Bytes an input brings in: a file's size (a ZIP counts as itself), or everything
+    inside a folder, hidden files and folders left out like the conversion does."""
+    try:
+        if not path.is_dir():
+            return path.stat().st_size
+    except OSError:
+        return 0
+    total = 0
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for f in files:
+            if f.startswith("."):
+                continue
+            try:
+                total += (Path(root) / f).stat().st_size
+            except OSError:         # broken symlink, file gone
+                pass
+    return total
+
+
+def largest_input(inputs: list[Path]) -> Path:
+    """The input a merged result is named after: the largest; on a tie the earlier one."""
+    return max(inputs, key=input_size)      # max keeps the first of equal keys
+
+
 def free_output(candidate: Path, inputs: list[Path]) -> Path:
     """``candidate``, or ``<name> (Markdown).md`` beside it when that name is taken:
     by one of the inputs (converting ``catatan.md`` must never overwrite ``catatan.md``

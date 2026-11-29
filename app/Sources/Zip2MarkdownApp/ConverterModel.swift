@@ -184,19 +184,23 @@ final class ConverterModel: ObservableObject {
 
     static func defaultOutput(for inputs: [URL], labels: [URL: String] = [:]) -> URL? {
         guard let first = inputs.first else { return nil }
+        // One input: named after it. Several: after the largest one (a folder counts
+        // everything in it), so "laporan.pdf" + two photos gives "laporan.md".
+        let source = inputs.count > 1 ? (OutputName.largest(inputs) ?? first) : first
         let base: String
-        if PastedStore.contains(first) {
+        if PastedStore.contains(source) {
             // a file name from the title: no "/" or ":", which Finder cannot show
-            base = (labels[first] ?? "Teks tempelan")
+            base = (labels[source] ?? "Teks tempelan")
                 .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
                 .trimmingCharacters(in: CharacterSet(charactersIn: ". …"))
         } else {
-            base = first.hasDirectoryPath ? first.lastPathComponent : first.deletingPathExtension().lastPathComponent
+            base = source.hasDirectoryPath ? source.lastPathComponent : source.deletingPathExtension().lastPathComponent
         }
-        let name = inputs.count > 1 ? "Gabungan dokumen" : (base.isEmpty ? "Teks tempelan" : base)
-        // Saved next to the first real file; pasted text alone goes to Documents
-        // (never into the app's cache folder, which is emptied).
-        let dir = inputs.first { !PastedStore.contains($0) }?.deletingLastPathComponent()
+        let name = base.isEmpty ? "Teks tempelan" : base
+        // Saved next to that file; for pasted text next to the first real file, or in
+        // Documents (never into the app's cache folder, which is emptied).
+        let dir = (PastedStore.contains(source) ? nil : source.deletingLastPathComponent())
+            ?? inputs.first { !PastedStore.contains($0) }?.deletingLastPathComponent()
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         // Converting "catatan.md" must never overwrite "catatan.md" itself, nor the user's
         // own "laporan.md" when converting "laporan.txt". Only an earlier result of this
