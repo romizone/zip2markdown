@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import __version__
 from .paths import free_output
-from .pipeline import Options, emergency_cleanup, run
+from .pipeline import _ACTIVE, Options, emergency_cleanup, run
 
 
 def _human(event: dict) -> None:
@@ -55,6 +55,9 @@ def warmup() -> int:
     import tempfile
     import time
     t0 = time.time()
+    # Quitting the app while this still runs must not leave it (and its OCR worker)
+    # behind: on a Mac where OCR hangs it would wait out every time limit.
+    _exit_with_parent()
     import pymupdf            # noqa: F401
     import pymupdf4llm        # noqa: F401
     from markitdown import MarkItDown
@@ -62,6 +65,7 @@ def warmup() -> int:
     MarkItDown(enable_plugins=False)
     from .ocr import make_ocr
     ocr = make_ocr(["id", "en"], False, 1)
+    _ACTIVE["ocr"] = ocr                # closed by emergency_cleanup when the app goes away
     ok = ocr is not None
     if ocr is not None:
         with tempfile.TemporaryDirectory(prefix="zip2md_warm_") as d:
