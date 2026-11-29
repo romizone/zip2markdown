@@ -1,0 +1,6 @@
+# Intel Macs (macOS 13): newest releases that still ship x86_64 macOS wheels.
+# Used by scripts/build_app.sh --intel through requirements-intel.txt.
+pymupdf==1.28.2
+pymupdf-layout==1.28.2
+pymupdf4llm==1.28.2
+onnxruntime==1.23.2

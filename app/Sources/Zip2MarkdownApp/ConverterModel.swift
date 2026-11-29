@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import Observation
+import Combine
 import UniformTypeIdentifiers
 
 struct LogEntry: Identifiable, Hashable {
@@ -30,37 +30,37 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
     }
 }
 
+/// ObservableObject rather than @Observable, which needs macOS 14: Intel Macs stop at 13.
 @MainActor
-@Observable
-final class ConverterModel {
+final class ConverterModel: ObservableObject {
     static let shared = ConverterModel()
 
     enum Phase: Equatable { case idle, running, finished, failed(String) }
 
-    var inputs: [URL] = []
+    @Published var inputs: [URL] = []
     /// Titles of pasted/typed text inputs (they live in `PastedStore.folder`).
-    var labels: [URL: String] = [:]
-    var output: URL?
-    var outputIsCustom = false
+    @Published var labels: [URL: String] = [:]
+    @Published var output: URL?
+    @Published var outputIsCustom = false
 
-    var language: OCRLanguage = .idEn {
+    @Published var language: OCRLanguage = .idEn {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: "ocrLanguage") }
     }
-    var forceOCR = false
-    var embeddedOCR = true {
+    @Published var forceOCR = false
+    @Published var embeddedOCR = true {
         didSet { UserDefaults.standard.set(embeddedOCR, forKey: "embeddedOCR") }
     }
-    var fastOCR = false
+    @Published var fastOCR = false
 
     enum Engine { case warming, ready, unavailable }
-    var engine: Engine = .warming
+    @Published var engine: Engine = .warming
 
-    var phase: Phase = .idle
-    var stage = ""
-    var total = 0
-    var done = 0
-    var log: [LogEntry] = []
-    var summary = Summary()
+    @Published var phase: Phase = .idle
+    @Published var stage = ""
+    @Published var total = 0
+    @Published var done = 0
+    @Published var log: [LogEntry] = []
+    @Published var summary = Summary()
 
     private let runner = EngineRunner()
     private var cancelled = false

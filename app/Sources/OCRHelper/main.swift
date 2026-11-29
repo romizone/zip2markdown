@@ -83,6 +83,7 @@ enum OCRError: Error, CustomStringConvertible {
 /// Which processor runs the Vision models: "cpu", "gpu", "ane" or "auto" (Vision decides).
 let computeChoice = (ProcessInfo.processInfo.environment["ZIP2MD_OCR_DEVICE"] ?? "auto").lowercased()
 
+@available(macOS 15.0, *)
 func pick(_ devices: [MLComputeDevice]) -> MLComputeDevice? {
     devices.first { device in
         switch (device, computeChoice) {
@@ -237,7 +238,11 @@ func fixGlyphs(_ s: String, langs: [String]) -> String {
     return s.replacingOccurrences(of: "ı", with: "i")
 }
 
+/// Forces the macOS 13 recognizer on newer systems, to test what Intel Macs get.
+let forceLegacy = ProcessInfo.processInfo.environment["ZIP2MD_OCR_LEGACY"] == "1"
+
 /// Bounding box in normalized coordinates (origin lower-left).
+@available(macOS 26.0, *)
 func box(_ region: NormalizedRegion) -> CGRect {
     region.normalizedPath.boundingBox
 }
@@ -368,6 +373,35 @@ func recognizeDocument(_ image: CGImage, _ orientation: CGImagePropertyOrientati
 
 // MARK: - Line recognition (fallback)
 
+/// One recognised line: normalized box (origin lower-left), text, confidence.
+typealias RecognizedLine = (rect: CGRect, text: String, confidence: Float)
+
+/// Groups lines into paragraphs by the vertical gap between them, top to bottom.
+func paragraphsMarkdown(_ lines: [RecognizedLine], langs: [String]) -> (String, Double) {
+    var paragraphs: [[String]] = []
+    var lastBottom: CGFloat?
+    var lastHeight: CGFloat = 0
+    var confs: [Double] = []
+    for line in lines.sorted(by: { $0.rect.maxY > $1.rect.maxY }) {
+        let b = line.rect
+        let text = cleanInline(line.text)
+        guard !text.isEmpty, line.confidence >= minLineConfidence else { continue }
+        confs.append(Double(line.confidence))
+        if let bottom = lastBottom, bottom - b.maxY < max(lastHeight, b.height) * 0.9,
+           !paragraphs.isEmpty {
+            paragraphs[paragraphs.count - 1].append(text)
+        } else {
+            paragraphs.append([text])
+        }
+        lastBottom = b.minY
+        lastHeight = b.height
+    }
+    let md = fixGlyphs(escapeText(paragraphs.map(joinLines)
+        .map { $0.hasPrefix("#") ? "\\" + $0 : $0 }.joined(separator: "\n\n")), langs: langs)
+    return (md, confs.isEmpty ? 0 : confs.reduce(0, +) / Double(confs.count))
+}
+
+@available(macOS 26.0, *)
 func recognizeLines(_ image: CGImage, _ orientation: CGImagePropertyOrientation,
                     langs: [String], fast: Bool) async throws -> OCRResult {
     var request = RecognizeTextRequest()
@@ -383,31 +417,52 @@ func recognizeLines(_ image: CGImage, _ orientation: CGImagePropertyOrientation,
         request.recognitionLanguages = langs.map { Locale.Language(identifier: $0) }
     }
     let lines = try await request.perform(on: image, orientation: orientation)
-
-    // Group lines into paragraphs using the vertical gap between them.
-    var paragraphs: [[String]] = []
-    var lastBottom: CGFloat?
-    var lastHeight: CGFloat = 0
-    var confs: [Double] = []
-    let sorted = lines.sorted { box($0.boundingRegion).maxY > box($1.boundingRegion).maxY }
-    for line in sorted {
-        let b = box(line.boundingRegion)
-        let text = cleanInline(line.transcript)
-        guard !text.isEmpty, line.confidence >= minLineConfidence else { continue }
-        confs.append(Double(line.confidence))
-        if let bottom = lastBottom, bottom - b.maxY < max(lastHeight, b.height) * 0.9,
-           !paragraphs.isEmpty {
-            paragraphs[paragraphs.count - 1].append(text)
-        } else {
-            paragraphs.append([text])
-        }
-        lastBottom = b.minY
-        lastHeight = b.height
-    }
-    let md = fixGlyphs(escapeText(paragraphs.map(joinLines)
-        .map { $0.hasPrefix("#") ? "\\" + $0 : $0 }.joined(separator: "\n\n")), langs: langs)
-    let conf = confs.isEmpty ? 0 : confs.reduce(0, +) / Double(confs.count)
+    let (md, conf) = paragraphsMarkdown(lines.map { (box($0.boundingRegion), $0.transcript, $0.confidence) },
+                                        langs: langs)
     return OCRResult(markdown: md, confidence: conf, engine: "vision-text")
+}
+
+// MARK: - Line recognition, macOS 13-25 (Intel Macs)
+
+/// VNRecognizeTextRequest: no tables or lists, and a shorter language list. Indonesian
+/// is not on it; its text is Latin script, read with the English model and without
+/// language correction, which would otherwise "fix" Indonesian words into English ones.
+func recognizeLinesLegacy(_ image: CGImage, _ orientation: CGImagePropertyOrientation,
+                          langs: [String], fast: Bool) throws -> OCRResult {
+    let request = VNRecognizeTextRequest()
+    // The revision macOS 13 has: the same model (and language list) on every system,
+    // so testing this path on a newer Mac shows what Ventura users get.
+    request.revision = VNRecognizeTextRequestRevision3
+    request.recognitionLevel = fast ? .fast : .accurate
+    request.minimumTextHeight = 0           // read small print too
+    let supported = (try? request.supportedRecognitionLanguages()) ?? ["en-US"]
+    if langs.isEmpty {
+        request.automaticallyDetectsLanguage = true
+        request.usesLanguageCorrection = true
+    } else {
+        let wanted = langs.compactMap { lang in
+            supported.first { $0.lowercased() == lang.lowercased() || $0.lowercased().hasPrefix(lang.lowercased() + "-") }
+        }
+        request.recognitionLanguages = wanted.isEmpty ? ["en-US"] : wanted
+        request.usesLanguageCorrection = wanted.count == langs.count
+    }
+    let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
+    try handler.perform([request])
+    let lines: [RecognizedLine] = (request.results ?? []).compactMap { obs in
+        guard let top = obs.topCandidates(1).first else { return nil }
+        return (obs.boundingBox, top.string, top.confidence)
+    }
+    let (md, conf) = paragraphsMarkdown(lines, langs: langs)
+    return OCRResult(markdown: md, confidence: conf, engine: "vision-text-legacy")
+}
+
+/// The best line recognizer this macOS has.
+func recognizeAnyLines(_ image: CGImage, _ orientation: CGImagePropertyOrientation,
+                       langs: [String], fast: Bool) async throws -> OCRResult {
+    if !forceLegacy, #available(macOS 26.0, *) {
+        return try await recognizeLines(image, orientation, langs: langs, fast: fast)
+    }
+    return try recognizeLinesLegacy(image, orientation, langs: langs, fast: fast)
 }
 
 func ocr(path: String, langs: [String], fast: Bool, page: Int? = nil, dpi: Double? = nil,
@@ -419,11 +474,11 @@ func ocr(path: String, langs: [String], fast: Bool, page: Int? = nil, dpi: Doubl
     } else {
         (image, orientation) = try autoreleasepool { try loadImage(path, frame: frame ?? 0) }
     }
-    if !fast, #available(macOS 26.0, *) {
+    if !fast, !forceLegacy, #available(macOS 26.0, *) {
         let r = try await recognizeDocument(image, orientation, langs: langs)
         if !r.markdown.isEmpty { return r }
     }
-    return try await recognizeLines(image, orientation, langs: langs, fast: fast)
+    return try await recognizeAnyLines(image, orientation, langs: langs, fast: fast)
 }
 
 // MARK: - Self-test
@@ -471,10 +526,10 @@ func words(_ s: String) -> [String] {
 func selfTest(langs: [String], fast: Bool) async -> Double {
     guard let image = selfTestImage() else { return 1 }      // cannot draw: nothing to conclude
     var text = ""
-    if !fast, #available(macOS 26.0, *) {
+    if !fast, !forceLegacy, #available(macOS 26.0, *) {
         text = (try? await recognizeDocument(image, .up, langs: langs))?.markdown ?? ""
     } else {
-        text = (try? await recognizeLines(image, .up, langs: langs, fast: fast))?.markdown ?? ""
+        text = (try? await recognizeAnyLines(image, .up, langs: langs, fast: fast))?.markdown ?? ""
     }
     let got = Set(words(text))
     let want = selfTestLines.flatMap(words)
@@ -510,8 +565,10 @@ if args.contains("--selftest") {
 if args.contains("--list-langs") {
     if #available(macOS 26.0, *) {
         print(RecognizeDocumentsRequest().supportedRecognitionLanguages.map(\.minimalIdentifier).joined(separator: ","))
-    } else {
+    } else if #available(macOS 26.0, *) {
         print(RecognizeTextRequest().supportedRecognitionLanguages.map(\.minimalIdentifier).joined(separator: ","))
+    } else {
+        print(((try? VNRecognizeTextRequest().supportedRecognitionLanguages()) ?? []).joined(separator: ","))
     }
     exit(0)
 }
