@@ -171,4 +171,6 @@ Catatan: folder `~/Documents` disinkronkan iCloud dan menandai file `.pth` di ve
 
 ## Lisensi komponen
 
-markitdown (MIT), Apple Vision (sistem), PyMuPDF & PyMuPDF4LLM (**AGPL-3.0** atau lisensi komersial Artifex: aman untuk pemakaian pribadi/internal, tapi perhatikan jika aplikasi didistribusikan), LibreOffice (MPL, opsional, tidak dibundel).
+Zip2Markdown sendiri berlisensi **GNU AGPL-3.0** (lihat [LICENSE](LICENSE)), sejalan dengan PyMuPDF yang dibundel di dalam app.
+
+markitdown (MIT), Apple Vision (sistem), PyMuPDF & PyMuPDF4LLM (**AGPL-3.0** atau lisensi komersial Artifex), LibreOffice (MPL, opsional, tidak dibundel).
