@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    @Bindable var model: ConverterModel
+    @ObservedObject var model: ConverterModel
     @State private var dropTargeted = false
     @State private var showPreview = false
     @State private var draft: PasteDraft?
@@ -210,7 +210,7 @@ struct ContentView: View {
                     }
                     .listStyle(.plain)
                     .frame(minHeight: 120)
-                    .onChange(of: model.log.count) {
+                    .onChange(of: model.log.count) { _ in
                         if let last = model.log.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                 }

@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched as a bare executable (swift run) instead of a .app bundle.
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         DockPin.pinOnce()       // first launch from /Applications: keep an icon in the Dock
         installPasteShortcut()
     }

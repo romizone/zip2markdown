@@ -4,9 +4,14 @@ Aplikasi desktop macOS yang mengubah **satu file ZIP berisi dokumen campuran** (
 
 ## Instalasi dari DMG
 
-Butuh **macOS 26 atau lebih baru** di Mac **Apple Silicon** (M1 dan seterusnya).
+Ada dua DMG di halaman *Releases*:
 
-1. Unduh `Zip2Markdown-<versi>.dmg` dari halaman *Releases*, lalu buka.
+| DMG | Mac | macOS |
+|---|---|---|
+| `Zip2Markdown-<versi>.dmg` | **Apple Silicon** (M1 dan seterusnya) | 26 atau lebih baru |
+| `Zip2Markdown-<versi>-intel.dmg` | **Intel** (mis. iMac 2017) | 13.4 Ventura atau lebih baru |
+
+1. Unduh DMG yang sesuai dari halaman *Releases*, lalu buka.
 2. Tarik **Zip2Markdown** ke folder **Applications** di jendela yang muncul.
 3. Buka Zip2Markdown dari Applications. Pada pembukaan pertama app menaruh ikonnya di **Dock** (sekali saja — kalau ikon itu Anda keluarkan dari Dock, ia tidak ditambahkan lagi), dan menyiapkan mesin OCR ±35 detik.
 
@@ -17,6 +22,13 @@ xattr -dr com.apple.quarantine /Applications/Zip2Markdown.app
 ```
 
 LibreOffice (opsional) hanya diperlukan untuk format Office lama: `brew install --cask libreoffice`.
+
+### Versi Intel (macOS 13.4+)
+
+Fiturnya sama, dengan dua perbedaan karena macOS 13 tidak punya API OCR terbaru. Perbarui Ventura ke versi terakhirnya (System Settings → General → Software Update) bila masih di bawah 13.4.
+
+- **OCR memakai `VNRecognizeTextRequest`** (Vision versi lama) di CPU/GPU Mac Intel. Teks dari gambar dan PDF scan tetap terbaca, tetapi **tabel dan daftar dari hasil scan tidak dikenali** (terbaca sebagai paragraf biasa). Bahasa Indonesia dibaca dengan model huruf Latin tanpa koreksi bahasa bila macOS belum mendukungnya.
+- **PyMuPDF 1.28** (versi terakhir yang tersedia untuk Intel) sebagai pengganti 2.1. Pada uji `scripts/make_samples.py`, hasil Word/Excel/PowerPoint/PDF teks identik dengan versi Apple Silicon.
 
 ## Cara pakai
 
@@ -160,12 +172,16 @@ scripts/
 
 ```bash
 scripts/build_app.sh && scripts/make_dmg.sh            # app + DMG di dist/
+scripts/build_app.sh --intel && scripts/make_dmg.sh --intel   # versi Intel (macOS 13) di dist/intel/, butuh Rosetta
+scripts/lock_intel.sh                                  # perbarui engine/requirements-intel.txt setelah uv.lock berubah
 cd engine && uv sync                                   # dependensi Python
 cd app && swift build -c release                       # GUI + ocr-helper
 engine/.venv/bin/python scripts/make_samples.py /tmp/x # ZIP uji
 scripts/zip2md /tmp/x/sampel.zip                       # tes mesin
 swift run --package-path app Zip2MarkdownApp           # GUI mode dev
 ```
+
+`ZIP2MD_OCR_LEGACY=1` memaksa OCR helper memakai jalur macOS 13 (yang dipakai Mac Intel) di Mac yang lebih baru, untuk menguji hasilnya. OCR versi Intel sendiri tidak bisa diuji lewat Rosetta: Vision tidak menjalankan model teksnya untuk proses x86_64 di Apple Silicon.
 
 Catatan: folder `~/Documents` disinkronkan iCloud dan menandai file `.pth` di venv sebagai *hidden*, sehingga Python mengabaikannya. Karena itu `scripts/zip2md` memakai `PYTHONPATH`, dan `build_app.sh` merakit & menandatangani app di `$TMPDIR`.
 
