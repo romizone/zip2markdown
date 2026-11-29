@@ -11,7 +11,7 @@ from pathlib import Path
 
 from zip2md import mdutil
 from zip2md.converters import Context, convert_text
-from zip2md.paths import free_output, made_by_zip2markdown
+from zip2md.paths import free_output, input_size, largest_input, made_by_zip2markdown
 
 
 class DemoteHeadings(unittest.TestCase):
@@ -139,6 +139,58 @@ class FreeOutput(unittest.TestCase):
     def test_generator_outside_front_matter_does_not_count(self):
         (self.tmp / "laporan.md").write_text('# Judul\n\ngenerator: "Zip2Markdown 1.3.0"\n')
         self.assertFalse(made_by_zip2markdown(self.tmp / "laporan.md"))
+
+
+class MergedName(unittest.TestCase):
+    """Several inputs: the result is named after the largest (``cli`` default output)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.dir.name)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def file(self, name: str, size: int) -> Path:
+        p = self.tmp / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x" * size)
+        return p
+
+    def test_largest_file_wins(self):
+        a, b, c = self.file("foto.jpg", 20), self.file("laporan.pdf", 90), self.file("memo.txt", 5)
+        self.assertEqual(largest_input([a, b, c]), b)
+
+    def test_tie_keeps_list_order(self):
+        a, b = self.file("satu.txt", 10), self.file("dua.txt", 10)
+        self.assertEqual(largest_input([a, b]), a)
+        self.assertEqual(largest_input([b, a]), b)
+
+    def test_folder_counts_everything_inside_but_hidden(self):
+        self.file("berkas/a.pdf", 40)
+        self.file("berkas/sub/b.pdf", 40)
+        self.file("berkas/.DS_Store", 500)
+        self.file("berkas/.git/pack", 500)
+        folder = self.tmp / "berkas"
+        self.assertEqual(input_size(folder), 80)
+        self.assertEqual(largest_input([self.file("besar.zip", 60), folder]), folder)
+
+    def test_missing_or_broken_input_counts_as_empty(self):
+        (self.tmp / "rusak.pdf").symlink_to(self.tmp / "hilang.pdf")
+        self.assertEqual(input_size(self.tmp / "rusak.pdf"), 0)
+        self.assertEqual(input_size(self.tmp / "tidak-ada.pdf"), 0)
+
+    def test_cli_names_merged_result_after_largest(self):
+        from zip2md import cli
+        a, b = self.file("kecil.txt", 5), self.file("docs/Laporan Akhir.pdf", 70)
+        seen = {}
+        orig = cli.run, cli._lower_priority
+        cli.run, cli._lower_priority = (lambda opts, emit: seen.setdefault("out", opts.output)), (lambda: None)
+        try:
+            cli.main([str(a), str(b)])
+        finally:
+            cli.run, cli._lower_priority = orig
+        self.assertEqual(seen["out"], (self.tmp / "docs" / "Laporan Akhir.md").resolve())
 
 
 if __name__ == "__main__":

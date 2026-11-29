@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .paths import free_output
+from .paths import free_output, largest_input
 from .pipeline import _ACTIVE, Options, emergency_cleanup, run
 
 
@@ -145,7 +145,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.output:
         output = a.output
     else:
-        default = first.with_suffix(".md") if first.is_file() else first.parent / f"{first.name}.md"
+        # one input: named after it; several: after the largest, saved next to it
+        src = first if len(a.inputs) == 1 else largest_input(
+            [p.expanduser().resolve() for p in a.inputs])
+        default = src.with_suffix(".md") if src.is_file() else src.parent / f"{src.name}.md"
         output = free_output(default, a.inputs)
     opts = Options(
         inputs=a.inputs, output=output.expanduser().resolve(),
