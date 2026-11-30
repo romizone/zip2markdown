@@ -111,7 +111,8 @@ Yang membuat perbedaan pada kualitas:
 Yang membuat perbedaan pada kecepatan:
 
 - **Render halaman PDF di helper** (CoreGraphics): paralel, tanpa file PNG sementara, pada resolusi asli scan.
-- **Satu proses OCR per performance core**, dijalankan hanya saat dibutuhkan (ZIP tanpa gambar/scan tidak menyalakan OCR sama sekali).
+- **Satu proses OCR per performance core** (di Mac Intel: per core fisik), dijalankan hanya saat dibutuhkan (ZIP tanpa gambar/scan tidak menyalakan OCR sama sekali).
+- **Thread mesin tata letak PDF tidak berputar-tunggu (spin)**: ONNX Runtime bawaannya membiarkan thread-nya "spin" setelah tiap operasi. Dimatikan, kecepatan sama tetapi CPU turun ±30% (37 halaman: 11,4 → 7,9 dtk CPU), dan hasilnya identik. Di Mac Intel, tempat OCR berjalan di CPU, sisa CPU itu dipakai OCR. numpy versi Intel (OpenBLAS) dibatasi satu thread (`OPENBLAS_NUM_THREADS`).
 - **OCR berjalan bersamaan dengan ekstraksi teks** pada PDF campuran, dan PDF panjang melepas giliran setiap 8 halaman sehingga PDF lain tidak menunggunya selesai. Level judul tetap dihitung dari seluruh dokumen, jadi hasilnya identik dengan ekstraksi sekali jalan.
 - **LibreOffice**: satu sesi per format tujuan untuk semua file Office lama, sesi berjalan berdampingan, dan profilnya disimpan di `~/Library/Caches/Zip2Markdown` — menghemat ±1,4 dtk per sesi yang sebelumnya dipakai membuat profil baru di setiap konversi.
 - **TIFF multi-halaman** dibaca langsung per halaman oleh helper, tanpa konversi ke PNG.

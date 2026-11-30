@@ -81,6 +81,41 @@ def ram_gb() -> float:
         return 16.0
 
 
+_ONNX_TAMED = False
+_ONNX_LOCK = threading.Lock()
+
+
+def tame_onnx() -> None:
+    """No busy-waiting in ONNX Runtime's thread pools (PDF layout engine, Magika).
+
+    By default a pool's threads spin for a while after every operator instead of
+    sleeping. Measured on 37 text pages (M3): same speed, 31% less CPU (304 -> 210 ms
+    per page). On Intel Macs Vision OCR runs on the CPU, at the same time as text
+    extraction, so the CPU no longer burnt here goes to OCR instead.
+    Sessions are created by the libraries themselves, so the setting is added to
+    every session; call this before the first one is made. Idempotent."""
+    global _ONNX_TAMED
+    with _ONNX_LOCK:
+        if _ONNX_TAMED:
+            return
+        _ONNX_TAMED = True
+        try:
+            import onnxruntime as ort
+        except Exception:
+            return
+        original = ort.InferenceSession.__init__
+
+        def init(self, path_or_bytes, sess_options=None, *args, **kwargs):
+            so = sess_options if sess_options is not None else ort.SessionOptions()
+            try:
+                so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            except Exception:
+                pass            # an older/newer runtime without the key: defaults are fine
+            original(self, path_or_bytes, so, *args, **kwargs)
+
+        ort.InferenceSession.__init__ = init
+
+
 class ConversionError(Exception):
     pass
 
@@ -320,6 +355,7 @@ def _layout_markdown(doc, pages: list[int]) -> dict[int, str]:
     are then ranked by font size over ALL pages — exactly what the library does when
     it is given the whole document — so chunking never changes the result.
     Called WITHOUT the lock held."""
+    tame_onnx()
     import pymupdf4llm
     opts = dict(page_chunks=True, header=False, footer=False, show_progress=False)
 
@@ -538,6 +574,7 @@ _tls = threading.local()
 
 def _markitdown():
     if not hasattr(_tls, "md"):
+        tame_onnx()                     # Magika, created by MarkItDown()
         from markitdown import MarkItDown
         _tls.md = MarkItDown(enable_plugins=False)
     return _tls.md
