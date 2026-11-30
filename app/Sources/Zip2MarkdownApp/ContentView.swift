@@ -37,6 +37,11 @@ struct ContentView: View {
         .sheet(item: $draft) { d in
             TextDraftSheet(draft: d) { model.save($0) }
         }
+        // the buttons answer the engine; a sheet closing by itself never skips a file
+        .sheet(item: Binding(get: { model.passwordRequest }, set: { _ in })) { r in
+            PasswordSheet(request: r) { model.answerPassword($0) }
+                .interactiveDismissDisabled()
+        }
     }
 
     // MARK: Drop zone
@@ -324,6 +329,49 @@ struct TextDraftSheet: View {
         }
         .padding(20)
         .frame(minWidth: 560, minHeight: draft.rich ? 0 : 420)
+    }
+}
+
+/// Asks for the password of a locked PDF. "Lewati" leaves that file out of the result.
+struct PasswordSheet: View {
+    let request: PasswordRequest
+    let onAnswer: (String?) -> Void
+    @State private var password = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(request.count > 1 ? "PDF berpassword (\(request.index) dari \(request.count))" : "PDF berpassword",
+                  systemImage: "lock.doc")
+                .font(.headline)
+            Text(request.path)
+                .font(.callout.monospaced())
+                .lineLimit(3).truncationMode(.middle)
+                .textSelection(.enabled)
+            Text("Masukkan password untuk membuka dan mengonversi PDF ini. "
+                 + "Jika dilewati, file ini tidak diproses; file lain tetap dikonversi.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            SecureField("Password", text: $password)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit { if !password.isEmpty { onAnswer(password) } }
+            if request.attempt > 1 {
+                Label("Password salah — coba lagi atau lewati file ini.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Lewati") { onAnswer(nil) }
+                    .keyboardShortcut(.cancelAction)
+                Button("Buka") { onAnswer(password) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(password.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear { focused = true }
     }
 }
 

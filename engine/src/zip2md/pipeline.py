@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -14,13 +15,17 @@ from pathlib import Path
 from typing import Callable
 
 from . import __version__, mdutil
-from .archive import ArchiveError, Skipped, SourceFile, collect
+from .archive import ArchiveError, Collection, Skipped, SourceFile, collect
 from .converters import (LEGACY_EXT, Context, ConversionError, Converted, LegacyBatch,
                          Unsupported, convert, kill_children)
 from .ocr import make_ocr
 from .paths import same_file
 
 Emit = Callable[[dict], None]
+# (shown name, attempt, which locked PDF, how many) -> password, or None to skip the file
+AskPassword = Callable[[str, int, int, int], "str | None"]
+
+MAX_PASSWORD_ATTEMPTS = 5
 
 
 @dataclass
@@ -36,6 +41,8 @@ class Options:
     title: str | None = None
     # resolved input path -> name shown for it (text pasted in the app has no real file name)
     labels: dict[str, str] = field(default_factory=dict)
+    # asked once per PDF that needs a password; None = skip every such PDF
+    ask_password: AskPassword | None = None
 
     def name_of(self, p: Path) -> str:
         return self.labels.get(str(p.expanduser().resolve()), p.name)
@@ -81,6 +88,70 @@ def human_size(n: int) -> str:
     return f"{n} B"
 
 
+def _is_pdf(path: Path) -> bool:
+    if path.suffix.lower() == ".pdf":
+        return True
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(5) == b"%PDF-"
+    except OSError:
+        return False
+
+
+def unlock_pdfs(col: Collection, workdir: Path, ask: AskPassword | None, emit: Emit) -> None:
+    """PDFs that cannot be opened without a password: ask for it before anything is
+    converted, so the user answers once at the start instead of watching the whole run.
+
+    An unlocked PDF is replaced by a decrypted copy in the (private, temporary) work
+    folder, so every later step — the OCR helper renders pages itself — just works.
+    A PDF without a (correct) password is skipped and named in the report."""
+    import pymupdf
+    locked: list[tuple[SourceFile, object]] = []
+    for f in col.files:
+        if not _is_pdf(f.path):
+            continue
+        try:
+            doc = pymupdf.open(f.path)
+        except Exception:
+            continue                    # damaged: convert_pdf reports it
+        if doc.needs_pass and not doc.authenticate(""):
+            locked.append((f, doc))
+        else:
+            doc.close()
+    if not locked:
+        return
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    emit({"event": "stage", "stage": "password",
+          "message": f"Menunggu password untuk {len(locked)} PDF…"})
+    dropped: set[int] = set()
+    for n, (f, doc) in enumerate(locked, 1):
+        reason = "PDF berpassword — password tidak diisi"
+        try:
+            for attempt in range(1, MAX_PASSWORD_ATTEMPTS + 1):
+                pw = ask(f.display, attempt, n, len(locked)) if ask else None
+                if not pw:
+                    break
+                if doc.authenticate(pw):
+                    out = workdir / f"{uuid.uuid4().hex}.pdf"
+                    try:
+                        doc.save(out, encryption=pymupdf.PDF_ENCRYPT_NONE)
+                    except Exception as e:
+                        reason = f"PDF berpassword — tidak bisa dibuka ({type(e).__name__})"
+                        break
+                    f.path = out
+                    reason = ""
+                    break
+                reason = "PDF berpassword — password salah"
+        finally:
+            doc.close()
+        if reason:
+            dropped.add(id(f))
+            col.skipped.append(Skipped(f.display, reason))
+            emit({"event": "warning", "message": f"{f.display}: dilewati ({reason})"})
+    col.files = [f for f in col.files if id(f) not in dropped]
+
+
 _ACTIVE: dict = {}
 
 
@@ -116,6 +187,7 @@ def run(opts: Options, emit: Emit) -> dict:
             col = collect(opts.inputs, tmp / "src", opts.labels)
         except ArchiveError as e:
             raise SystemExit(f"Gagal membaca input: {e}")
+        unlock_pdfs(col, tmp / "unlocked", opts.ask_password, emit)
 
         ocr_workers = opts.ocr_workers or default_ocr_workers()
         ocr = make_ocr(opts.langs, opts.fast, ocr_workers)

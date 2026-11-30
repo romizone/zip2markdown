@@ -11,6 +11,14 @@ struct LogEntry: Identifiable, Hashable {
     let detail: String?
 }
 
+/// A PDF in the inputs that cannot be opened without a password.
+struct PasswordRequest: Identifiable, Equatable {
+    let id = UUID()
+    let path: String
+    let attempt: Int        // > 1: the previous password was wrong
+    let index: Int, count: Int
+}
+
 struct Summary: Hashable {
     var converted = 0, ocr = 0, failed = 0, skipped = 0
     var seconds = 0.0
@@ -61,6 +69,8 @@ final class ConverterModel: ObservableObject {
     @Published var done = 0
     @Published var log: [LogEntry] = []
     @Published var summary = Summary()
+    /// Shown as a sheet while the engine waits for the password of a locked PDF.
+    @Published var passwordRequest: PasswordRequest?
 
     private let runner = EngineRunner()
     private var cancelled = false
@@ -272,6 +282,7 @@ final class ConverterModel: ObservableObject {
         total = 0
         done = 0
         summary = Summary()
+        passwordRequest = nil
 
         let settings = EngineRunner.Settings(
             inputs: inputs, labels: labels, output: output, langs: language.rawValue,
@@ -290,8 +301,17 @@ final class ConverterModel: ObservableObject {
 
     func cancel() {
         cancelled = true
+        passwordRequest = nil
         runner.cancel()
         stage = "Membatalkan…"
+    }
+
+    /// The password for the PDF in `passwordRequest`; nil or empty skips that file.
+    func answerPassword(_ password: String?) {
+        guard passwordRequest != nil else { return }
+        passwordRequest = nil
+        let pw = password.flatMap { $0.isEmpty ? nil : $0 }
+        runner.answerPassword(pw)
     }
 
     private func handle(_ box: EventBox) {
@@ -311,6 +331,10 @@ final class ConverterModel: ObservableObject {
             let status = LogEntry.Status(rawValue: e["status"] as? String ?? "ok") ?? .ok
             let detail = (e["message"] as? String) ?? (e["method"] as? String)
             log.append(LogEntry(status: status, path: e["path"] as? String ?? "?", detail: detail))
+        case "password":
+            passwordRequest = PasswordRequest(
+                path: e["path"] as? String ?? "?", attempt: e["attempt"] as? Int ?? 1,
+                index: e["index"] as? Int ?? 1, count: e["count"] as? Int ?? 1)
         case "warning":
             log.append(LogEntry(status: .warning, path: e["message"] as? String ?? "", detail: nil))
         case "error":
@@ -330,6 +354,7 @@ final class ConverterModel: ObservableObject {
     }
 
     private func finished(status: Int32, stderr: String) {
+        passwordRequest = nil
         if cancelled {                  // whatever the exit code: the user stopped it
             phase = .idle
             return
