@@ -9,4 +9,4 @@ import os as _os
 # Silicon (numpy uses Accelerate there). An explicit setting is kept.
 _os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
