@@ -14,6 +14,7 @@ final class EngineRunner: @unchecked Sendable {
     }
 
     private var process: Process?
+    private var input: Pipe?
     private var buffer = Data()
     private var stderrTail = Data()
     private let lock = NSLock()
@@ -109,9 +110,11 @@ final class EngineRunner: @unchecked Sendable {
         p.arguments = args
         p.environment = Self.environment()
 
-        let out = Pipe(), err = Pipe()
+        let out = Pipe(), err = Pipe(), inp = Pipe()
         p.standardOutput = out
         p.standardError = err
+        p.standardInput = inp      // answers to "password" events (never on the command line)
+        input = inp
         buffer = Data()
         stderrTail = Data()
 
@@ -159,6 +162,18 @@ final class EngineRunner: @unchecked Sendable {
             buffer.removeSubrange(buffer.startIndex...nl)
         }
         return lines
+    }
+
+    /// Answers the engine's "password" event: the password for that PDF, or nil to skip it.
+    func answerPassword(_ password: String?) {
+        let reply: [String: Any] = password.map { ["password": $0] } ?? ["skip": true]
+        guard let handle = input?.fileHandleForWriting,
+              var data = try? JSONSerialization.data(withJSONObject: reply) else { return }
+        data.append(0x0A)
+        // the engine may already be gone: then the write fails instead of the
+        // default SIGPIPE killing the app
+        signal(SIGPIPE, SIG_IGN)
+        try? handle.write(contentsOf: data)
     }
 
     func cancel() {

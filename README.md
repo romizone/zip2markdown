@@ -69,6 +69,8 @@ Opsi: `--langs` (bahasa OCR, default `id,en`; string kosong = deteksi otomatis),
 
 File tanpa ekstensi (atau berekstensi tak dikenal) dikenali dari isinya: PDF, gambar, Word/Excel/PowerPoint lama maupun baru, RTF, EPUB. Audio, video, program, dan arsip RAR/7z dilewati, lalu dicatat di *Laporan pemrosesan*. File Office berpassword dilaporkan sebagai "dilindungi password".
 
+**PDF berpassword:** sebelum konversi dimulai, app menanyakan password tiap PDF yang terkunci (juga yang ada di dalam ZIP). Password salah boleh dicoba ulang; tombol **Lewati** (atau password dikosongkan) membuat PDF itu tidak diproses dan dicatat sebagai *Dilewati* di *Laporan pemrosesan*, sementara file lain tetap dikonversi. Di CLI password ditanyakan di terminal (Enter = lewati); bila tidak dijalankan dari terminal (skrip), PDF berpassword langsung dilewati. Password tidak pernah ditulis ke disk atau argumen perintah; PDF yang dibuka kuncinya hanya disalin sementara di folder kerja privat yang dihapus setelah selesai.
+
 ## Praktik terbaik yang diterapkan pada output Markdown
 
 - **Front matter YAML** (judul, sumber, waktu, versi alat, bahasa OCR, statistik) agar mudah diproses mesin/LLM.

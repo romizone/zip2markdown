@@ -46,6 +46,31 @@ def _json(event: dict) -> None:
     sys.stdout.flush()
 
 
+def _ask_app(display: str, attempt: int, index: int, count: int) -> str | None:
+    """The app shows a password dialog and answers with one JSON line on stdin:
+    ``{"password": "..."}`` or ``{"skip": true}``. No answer (old app, stdin closed)
+    means skip. Passwords never go on the command line, where ``ps`` would show them."""
+    _json({"event": "password", "path": display, "attempt": attempt,
+           "index": index, "count": count})
+    line = sys.stdin.readline()
+    try:
+        pw = json.loads(line).get("password") if line.strip() else None
+    except (ValueError, AttributeError):
+        pw = None
+    return pw if isinstance(pw, str) and pw else None
+
+
+def _ask_terminal(display: str, attempt: int, index: int, count: int) -> str | None:
+    import getpass
+    if attempt > 1:
+        print("  Password salah.", file=sys.stderr)
+    try:
+        return getpass.getpass(f"🔒 [{index}/{count}] {display} berpassword. "
+                               "Password (Enter = lewati): ") or None
+    except (EOFError, KeyboardInterrupt):
+        return None
+
+
 def warmup() -> int:
     """Load everything once (run by the app at launch, in the background).
 
@@ -156,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
         fast=a.fast, force_ocr=a.force_ocr, ocr_embedded=not a.no_embedded_ocr,
         workers=a.workers, ocr_workers=a.ocr_workers, title=a.title,
         labels=_read_labels(a.labels),
+        # in a script (no terminal) a locked PDF is simply skipped
+        ask_password=_ask_app if a.json else _ask_terminal if sys.stdin.isatty() else None,
     )
     emit = _json if a.json else _human
     missing = [str(p) for p in a.inputs if not p.expanduser().exists()]
