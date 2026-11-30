@@ -193,5 +193,54 @@ class MergedName(unittest.TestCase):
         self.assertEqual(seen["out"], (self.tmp / "docs" / "Laporan Akhir.md").resolve())
 
 
+class OCRWorkers(unittest.TestCase):
+    def workers(self, sysctl: dict[str, int], cpus: int = 8) -> int:
+        from unittest import mock
+        from zip2md import pipeline
+        with mock.patch.object(pipeline, "_sysctl_int", side_effect=sysctl.get), \
+                mock.patch.object(pipeline.os, "cpu_count", return_value=cpus):
+            return pipeline.default_ocr_workers()
+
+    def test_apple_silicon_uses_performance_cores(self):
+        self.assertEqual(self.workers({"hw.perflevel0.physicalcpu": 4, "hw.physicalcpu": 8}), 4)
+
+    def test_intel_uses_physical_cores(self):
+        # e.g. iMac 2017 i5: 4 cores, no Hyper-Threading, no hw.perflevel0
+        self.assertEqual(self.workers({"hw.physicalcpu": 4}, cpus=4), 4)
+        self.assertEqual(self.workers({"hw.physicalcpu": 8}, cpus=16), 6)     # capped
+        self.assertEqual(self.workers({"hw.physicalcpu": 2}, cpus=4), 2)
+
+    def test_no_sysctl_falls_back_to_half_the_cpus(self):
+        self.assertEqual(self.workers({}, cpus=8), 4)
+
+
+class Threads(unittest.TestCase):
+    def test_openblas_limited_unless_set(self):
+        import os
+        import zip2md  # noqa: F401
+        self.assertIn("OPENBLAS_NUM_THREADS", os.environ)
+
+    def test_onnx_sessions_do_not_spin(self):
+        try:
+            import onnxruntime as ort
+        except ImportError:
+            self.skipTest("onnxruntime not installed")
+        from zip2md.converters import tame_onnx
+        seen = []
+        original = ort.InferenceSession.__init__
+        ort.InferenceSession.__init__ = lambda self, path, so=None, *a, **k: seen.append(so)
+        import zip2md.converters as conv
+        was_tamed, conv._ONNX_TAMED = conv._ONNX_TAMED, False
+        try:
+            tame_onnx()
+            tame_onnx()                     # idempotent: wrapped once
+            ort.InferenceSession("model.onnx", providers=["CPUExecutionProvider"])
+        finally:
+            ort.InferenceSession.__init__ = original
+            conv._ONNX_TAMED = was_tamed
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].get_session_config_entry("session.intra_op.allow_spinning"), "0")
+
+
 if __name__ == "__main__":
     unittest.main()

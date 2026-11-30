@@ -41,15 +41,24 @@ class Options:
         return self.labels.get(str(p.expanduser().resolve()), p.name)
 
 
+def _sysctl_int(name: str) -> int | None:
+    import subprocess
+    try:
+        out = subprocess.run(["/usr/sbin/sysctl", "-n", name],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        return int(out) if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def default_ocr_workers() -> int:
     """One Vision worker per performance core (measured on M3: 1 worker 174 ms/page,
-    4 workers 71 ms/page; each worker only needs ~80 MB)."""
-    try:
-        import subprocess
-        n = int(subprocess.run(["/usr/sbin/sysctl", "-n", "hw.perflevel0.physicalcpu"],
-                               capture_output=True, text=True, timeout=5).stdout.strip())
-    except Exception:
-        n = (os.cpu_count() or 4) // 2
+    4 workers 71 ms/page; each worker only needs ~80 MB).
+
+    Intel Macs have no ``hw.perflevel0``: there it is one per physical core. (Half the
+    logical CPUs, the old fallback, gave a 4-core i5 without Hyper-Threading only 2.)"""
+    n = (_sysctl_int("hw.perflevel0.physicalcpu") or _sysctl_int("hw.physicalcpu")
+         or (os.cpu_count() or 4) // 2)
     return max(2, min(6, n))
 
 
